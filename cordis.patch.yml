@@ -1,13 +1,13 @@
-# dsh-cura bundle layer: 注册 QQ 伴生增强插件（两行）
-# 1. dsh-cura——主插件（检索注入 + 大脑代理 /cura/v1 挂在宿主 webServer + 托管 Python 语音引擎）
-# 2. dsh-cura-rules-remote——root 平面 Typert Remote（curaRules）：
-#    规则库面板的数据面（CRUD + 学习引擎），DSH 设置页/侧边栏面板经网关调用。
-#    学习引擎只在这一行跑（单一写方）；主插件只读 rules.json 做检索注入。
+# dsh-cura bundle layer：注册生活关怀插件（两行）
+# 1. dsh-cura——主插件（所有会话共享的关怀注入 + 大脑代理 /cura/v1 挂宿主 webServer + DSH 内语音工具）
+# 2. dsh-cura-rules-remote——root 平面 Typert Remote（curaCare）：
+#    健康日志/周期关怀、出行（高德）、瑞幸的数据面（面板 CRUD + 探针）。
+#    行 id 与模块路径沿用历史名 rules-remote，便于已有 profile 平滑覆盖。
 # 注意：bundle 层是 insert 操作方言；用户如需覆盖配置，请在 profile 的
 # cordis.patch.yml 里按 id 写顶层条目（insert 块内行 configEditor 不可寻址）。
-# enginePython/engineDir 与 targetUser 是机器相关的，请在 profile 层按 id 覆盖填写。
-# rulesFile/healthFile/voiceFile 不在这里写死——留空即按插件包根目录推导，
-# 这样别人装在任意路径都能用；只有要挪到别处（比如放磁盘上的数据目录）才在 profile 覆盖。
+# enginePython/engineDir 是机器相关的，请在 profile 层按 id 覆盖填写。
+# healthFile/travelFile/luckinFile 不在这里写死——留空即按插件包根目录推导，
+# 这样别人装在任意路径都能用；只有要挪到别处才在 profile 覆盖。
 - insert:
     - id: dsh-cura
       name: dsh-cura
@@ -16,13 +16,6 @@
         model: deepseek-v4.1-flash
         enginePython: ''
         engineDir: ''
-        targetUser: ''
     - id: dsh-cura-rules-remote
       name: 'dsh-cura/rules-remote'
-      config:
-        targetUser: ''
-        provider: xdpool
-        model: deepseek-v4.1-flash
-        learnEnabled: true
-        learnIntervalMin: 360
-        learnMaxRules: 140
+      config: {}

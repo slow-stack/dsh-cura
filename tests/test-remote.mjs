@@ -1,4 +1,4 @@
-// 规则库宿主行（rules-remote）服务测试：stub cordis ctx，直测全方法 + 学习链路。
+// 生活关怀数据面（rules-remote.js，服务名 curaCare）服务测试：stub cordis ctx，直测全方法。
 // 环境里没有 @deepseek-ai/dsh-typert-protocol → 走降级基类（方法面相同）。
 // node tests/test-remote.mjs
 import assert from 'node:assert';
@@ -7,15 +7,16 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import svcModule from '../lib/rules-remote.js';
+import * as svcNamed from '../lib/rules-remote.js';
 import * as TR from '../lib/travel.js';
 
-const Service = svcModule.default ?? svcModule.AnimaRulesService ?? svcModule;
+const Service = svcModule.default ?? svcModule.CuraCareService ?? svcModule;
 assert.ok(typeof Service === 'function', '默认导出服务类');
+assert.strictEqual(svcNamed.NAMESPACE, 'curaCare', 'Typert 命名空间是 curaCare');
+assert.deepStrictEqual(svcNamed.inject, [], '数据面不再依赖 agents/llm/configEditor');
 
 // 临时 json 一律落在系统临时目录：测试文件本身是被 git 追踪的，不能往仓库里写
 const TMP_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'cura-remote-'));
-const RULES_FILE = path.join(TMP_DIR, 'test-rules-remote.json');
-try { fs.unlinkSync(RULES_FILE); } catch { /* ignore */ }
 
 const effects = [];
 const ctx = {
@@ -24,137 +25,39 @@ const ctx = {
   logger: () => ({ info() {}, warn() {}, error() {} }),
 };
 
-// ---------- 构造：定时器 effect 被登记（targetUser 空 → 不启动，返回 undefined） ----------
-const svcIdle = new Service(ctx, { rulesFile: RULES_FILE, targetUser: '' });
-let snap = await svcIdle.getRules();
-assert.ok(Array.isArray(snap.rules) && snap.rules.length >= 18, 'getRules 种子兜底');
-assert.strictEqual(snap.learn.enabled, false, '未配 targetUser → 学习关闭标记');
-assert.strictEqual(snap.file, RULES_FILE, '快照带文件路径');
-
-// ---------- addRule / 校验失败 ----------
-snap = await svcIdle.addRule({ scope: 'scene', situation: '用户抱怨加班', style: '跟着吐槽+轻推休息', keywords: '加班, 累，下班' });
-const added = snap.rules.find((r) => r.source === 'manual');
-assert.ok(added && added.situation === '用户抱怨加班', '手动规则入库');
-assert.deepStrictEqual(added.keywords, ['加班', '累', '下班'], '中英文逗号混分隔切词');
-await assert.rejects(svcIdle.addRule({ situation: '', style: 'x' }), /情境 不能为空/, '空情境拒绝');
-await assert.rejects(svcIdle.addRule({ situation: 'x', style: '  ' }), /表达 不能为空/, '空表达拒绝');
-
-// ---------- update / toggle / delete / not-found ----------
-snap = await svcIdle.updateRule(added.id, { situation: '用户说好累', scope: 'global' });
-const updated = snap.rules.find((r) => r.id === added.id);
-assert.strictEqual(updated.scope, 'global', 'update 改 scope');
-snap = await svcIdle.toggleRule(added.id, false);
-assert.strictEqual(snap.rules.find((r) => r.id === added.id).enabled, false, 'toggle 关闭');
-snap = await svcIdle.deleteRule(added.id);
-assert.ok(!snap.rules.some((r) => r.id === added.id), 'delete 生效');
-await assert.rejects(svcIdle.deleteRule('nope'), /规则不存在/, '删不存在 404 语义');
-await assert.rejects(svcIdle.updateRule('nope', { style: 'x' }), /规则不存在/, '改不存在 404 语义');
-
-// ---------- 学习链路：agents/llm stub，8 轮对话 + LLM 返回 JSON 规则 ----------
-const RULES_FILE2 = path.join(TMP_DIR, 'test-rules-remote2.json');
-try { fs.unlinkSync(RULES_FILE2); } catch { /* ignore */ }
-
-const sessions = new Map();
-const ctx2 = {
-  reflect: { provide() {} },
-  effect(fn, name) { const out = fn(); if (typeof out === 'function') effects.push(out); },
-  logger: () => ({ info() {}, warn() {}, error() {} }),
-  agents: {
-    get(id) {
-      return sessions.get(id) ?? null;
-    },
-  },
-};
-const mockLlm = {
-  stream({ messages }) {
-    const userText = messages[messages.length - 1].content[0].text;
-    assert.ok(userText.includes('已有情境'), '抽取 prompt 含已有情境');
-    return (async function* () {
-      yield { type: 'text-delta', text: '好的：' };
-      yield { type: 'text-delta', text: '\n```json\n[{"situation":"用户在问明天天气","style":"报个大概+一句反问","keywords":["天气"]},{"situation":"用户在问明天天气","style":"重复的不要","keywords":["天气"]}]' };
-      yield { type: 'text-delta', text: '\n```' };
-    })();
-  },
-};
-ctx2.llm = mockLlm;
-
-const events = [];
-for (let i = 0; i < 8; i++) {
-  events.push({ seq: i * 2 + 1, type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: `测试消息${i}，明天天气怎么样` }] } });
-  events.push({ seq: i * 2 + 2, type: 'assistant/message', data: { source: { kind: 'assistant' }, message: { content: [{ type: 'text', text: `回复${i}` }] } } });
+// ---------- 构造：不再有学习定时器 / 规则 CRUD / 语音配置方法 ----------
+{
+  const before = effects.length;
+  const svcIdle = new Service(ctx, {});
+  assert.strictEqual(effects.length, before, '构造不登记任何定时器 effect（学习引擎已移除）');
+  const methods = Object.getOwnPropertyNames(Service.prototype).filter((k) => k !== 'constructor');
+  assert.deepStrictEqual(methods, [
+    'getHealth', 'saveHealthProfile', 'saveHealthConfig', 'saveCycle', 'addHealthLog', 'deleteHealthLog',
+    'getTravel', 'saveTravel', 'testTravel', 'locateTravel', 'aroundTravel', 'savePlace', 'deletePlace',
+    'getLuckin', 'saveLuckin', 'testLuckin',
+  ], '服务方法面只剩健康 / 出行 / 瑞幸三块');
+  for (const gone of ['getRules', 'addRule', 'learnNow', 'getVoiceConfig', 'saveVoiceConfig', 'getVoiceInfo', 'ttsTest']) {
+    assert.strictEqual(typeof svcIdle[gone], 'undefined', `QQ/规则时代的方法 ${gone} 应已移除`);
+  }
+  // 默认文件都落在包根，不能是作者机器的盘符（发版后别人装上才有意义）
+  const PKG_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const hs0 = await svcIdle.getHealth();
+  assert.strictEqual(hs0.file, path.join(PKG_ROOT, 'health.json'), '默认 healthFile 落在包根');
+  const tr0 = await svcIdle.getTravel();
+  assert.strictEqual(tr0.file, path.join(PKG_ROOT, 'travel.json'), '默认 travelFile 落在包根');
+  const lk0 = await svcIdle.getLuckin();
+  assert.strictEqual(lk0.file, path.join(PKG_ROOT, 'luckin.json'), '默认 luckinFile 落在包根');
 }
-sessions.set('onebot-private-123', { session: { snapshotEvents: () => events, surface: { nodes: events.map((e) => e.seq) } } });
 
-const svcLearn = new Service(ctx2, {
-  rulesFile: RULES_FILE2, targetUser: '123', learnEnabled: true, learnIntervalMin: 360,
-});
-await svcLearn.learnOnce(); // 直调（learnNow 是 void 触发，测不到结果）
-
-snap = await svcLearn.getRules();
-assert.strictEqual(snap.learn.enabled, true, '配置齐全 → 学习启用标记');
-const learned = snap.rules.filter((r) => r.source === 'learned');
-assert.strictEqual(learned.length, 1, 'LLM 抽取 2 条、去重后入库 1 条');
-assert.strictEqual(learned[0].situation, "用户在问明天天气", "入库名对");
-assert.strictEqual(snap.learn.cursorSeq, 16, '游标推进到最大 seq');
-assert.ok(snap.learn.lastLearnAt, 'lastLearnAt 已写');
-
-// 再跑一次：游标之后无新事件 → 新对话不足，跳过（不再新增）
-await svcLearn.learnOnce();
-snap = await svcLearn.getRules();
-assert.strictEqual(snap.rules.filter((r) => r.source === 'learned').length, 1, '无新对话不重复入库');
-
-// ---------- learnNow 守卫 ----------
-const svcNoTarget = new Service(ctx, { rulesFile: RULES_FILE, targetUser: '' });
-await assert.rejects(svcNoTarget.learnNow(), /未配置 targetUser/, '无 targetUser 拒绝 learnNow');
-
-// ---------- getVoiceInfo：stub configEditor 读主插件行配置 + 链路体检 ----------
-// 链路体检只看「sayScript 同级有没有那些文件」，所以在临时目录里造一份，
-// 不依赖作者机器上真装了 tts-volc.py / .volc / stt-whisper.py。
-const VOICE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'cura-voice-'));
-for (const f of ['say.ps1', 'stt-whisper.py', 'tts-volc.py', '.volc', '.key']) {
-  fs.writeFileSync(path.join(VOICE_DIR, f), 'x');
+// ---------- 面板 descriptor 与宿主方法面对齐（client 与 rules-remote 两侧各持一份，失配面板就空） ----------
+{
+  const clientSrc = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'lib', 'client.js'), 'utf8');
+  assert.ok(clientSrc.includes('var REMOTE_NS = "' + svcNamed.NAMESPACE + '";'), 'client REMOTE_NS 必须等于宿主 NAMESPACE');
+  const block = clientSrc.slice(clientSrc.indexOf('var CURA_DESCRIPTORS = ['), clientSrc.indexOf('];', clientSrc.indexOf('var CURA_DESCRIPTORS = [')));
+  const described = [...block.matchAll(/curaMethod\("([A-Za-z0-9]+)"/g)].map((m) => m[1]);
+  const actual = Object.getOwnPropertyNames(Service.prototype).filter((k) => k !== 'constructor');
+  assert.deepStrictEqual(described.slice().sort(), actual.slice().sort(), '客户端描述的每个方法宿主都实现了，反之亦然');
 }
-const ctx3 = {
-  reflect: { provide() {} },
-  effect(fn) { const out = fn(); if (typeof out === 'function') effects.push(out); },
-  logger: () => ({ info() {}, warn() {}, error() {} }),
-  // 大脑代理挂在宿主 webServer 上，端口由宿主决定；面板显示必须跟着 origin 走，
-  // 而不是读插件配置里那个已废弃的 port（读它就等于把面板钉死在一个不存在的端口上）。
-  get(name) {
-    if (name !== 'webServer') return undefined;
-    return { getOrigin: () => 'http://127.0.0.1:28641' };
-  },
-  configEditor: {
-    entries: () => [{
-      options: {
-        id: 'dsh-cura',
-        // 故意填一个假的 port：面板不能读它，读了就会显示 8765
-        config: { port: 8765, sayScript: path.join(VOICE_DIR, 'say.ps1'), enginePython: '', engineDir: '' },
-      },
-    }],
-  },
-};
-const svcVoice = new Service(ctx3, { rulesFile: RULES_FILE, targetUser: '' });
-const vi = await svcVoice.getVoiceInfo();
-assert.strictEqual(vi.proxy.port, 28641, '端口取自宿主 webServer 的 origin，不是插件配置里的 port');
-assert.strictEqual(vi.proxy.url, 'http://127.0.0.1:28641/cura/v1', '代理地址是宿主 origin + 插件前缀');
-assert.strictEqual(typeof vi.proxy.alive, 'boolean', '代理探活字段存在');
-assert.strictEqual(vi.engine.managed, false, '未配置引擎 → managed false');
-assert.strictEqual(vi.tts.length, 4, '四保险链四行');
-assert.strictEqual(vi.tts[0].ready, true, 'sayScript 同级有 tts-volc.py + .volc → 火山层就绪');
-assert.strictEqual(vi.tts[1].ready, true, 'sayScript 同级有 .key → 阿里云层就绪');
-assert.strictEqual(vi.stt.ready, true, 'sayScript 同级有 stt-whisper.py → STT 就绪');
-assert.ok(vi.sayScript.startsWith(VOICE_DIR), 'sayScript 用配置里的值');
-fs.rmSync(VOICE_DIR, { recursive: true, force: true });
-const noEditor = new Service({ reflect: { provide() {} }, effect() {}, logger: () => ({ info() {}, warn() {}, error() {} }) }, { rulesFile: RULES_FILE, targetUser: '' });
-const vi2 = await noEditor.getVoiceInfo();
-assert.strictEqual(vi2.proxy.port, 0, '没有 webServer → 端口 0（代理没挂上），不能编一个 8765 出来');
-assert.strictEqual(vi2.proxy.url, '', '没有 webServer → 没有代理地址');
-assert.strictEqual(vi2.proxy.alive, false, '没有地址就不探活，直接报不在线');
-// 默认值必须落在本包根目录下，不能是作者机器的盘符（发版后别人装上才有意义）
-const PKG_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-assert.strictEqual(path.dirname(vi2.sayScript), PKG_ROOT, '默认 sayScript 落在包根');
-assert.ok(!/[A-Za-z]:\\\\/.test(vi2.sayScript) || vi2.sayScript.startsWith(PKG_ROOT), '默认路径不含作者机器专属目录');
 
 // ---------- 健康数据面：日志 CRUD / 目标 / 周期 ----------
 const HEALTH_FILE = path.join(TMP_DIR, 'test-health.json');
@@ -165,7 +68,7 @@ const ctxH = {
   logger: () => ({ info() {}, warn() {}, error() {} }),
   configEditor: { entries: () => [] },
 };
-const svcH = new Service(ctxH, { rulesFile: RULES_FILE, healthFile: HEALTH_FILE, targetUser: '' });
+const svcH = new Service(ctxH, { healthFile: HEALTH_FILE });
 
 let hs = await svcH.getHealth();
 assert.strictEqual(hs.logs.length, 0, '初始日志空');
@@ -200,12 +103,37 @@ hs = await svcH.saveCycle({ enabled: true, lastStart: '2026-11-01', cycleLength:
 assert.strictEqual(hs.cycle.enabled, true, '周期开启');
 assert.ok(hs.cycle.today && hs.cycle.today.phaseName, 'today 已计算');
 await assert.rejects(svcH.saveCycle({ lastStart: '2026-13-99' }), /lastStart/, '非法日期拒绝');
+
+// ---- 记一笔：经量 flow(0-4) 与症状 symptoms 随日志入库，不再只有周期页能记 ----
+hs = await svcH.addHealthLog({ date: '2026-12-23', flow: 3, symptoms: ['痛经', '疲劳'], notes: '第一天' });
+assert.strictEqual(hs.logs.length, 2, '带经量症状的日志入库');
+const periodLog = hs.logs[hs.logs.length - 1];
+assert.strictEqual(periodLog.flow, 3, '经量原样落库');
+assert.deepStrictEqual(periodLog.symptoms, ['痛经', '疲劳'], '症状数组原样落库');
+await assert.rejects(svcH.addHealthLog({ flow: 9 }), /flow/, '经量越界拒绝');
+await assert.rejects(svcH.addHealthLog({ symptoms: ['x'.repeat(30)] }), /symptoms|症状|单项|长度/, '症状单项过长拒绝');
+
+// ---- 经期第一天：recordPeriodStart 只给日期也能把末次月经推到当天并进历史 ----
+hs = await svcH.saveCycle({ recordPeriodStart: '2026-12-23' });
+assert.strictEqual(hs.cycle.config.lastStart, '2026-12-23', 'recordPeriodStart 更新末次月经第一天');
+assert.deepStrictEqual(hs.cycle.config.periods, ['2026-12-23'], 'recordPeriodStart 写入历史');
+assert.ok(hs.cycle.today && hs.cycle.today.phase === 'menstrual' && hs.cycle.today.cycleDay === 1, '当天就是月经期第 1 天');
+// 重复记录同一天不重复进 periods 也不该报错（用户手滑连点两下）
+hs = await svcH.saveCycle({ recordPeriodStart: '2026-12-23' });
+assert.strictEqual(hs.cycle.config.periods.filter((d) => d === '2026-12-23').length, 1, '同一天重复记录只留一条');
+// 历史只保留最近 24 条
+for (let i = 0; i < 30; i++) hs = await svcH.saveCycle({ recordPeriodStart: '2025-01-' + String((i % 28) + 1).padStart(2, '0') });
+assert.ok(hs.cycle.config.periods.length <= 24, 'periods 最多保留 24 条');
+await assert.rejects(svcH.saveCycle({ recordPeriodStart: '2026-02-30' }), /recordPeriodStart/, '非法日期拒绝');
+await assert.rejects(svcH.saveCycle({ recordPeriodStart: '2099-01-01' }), /recordPeriodStart/, '未来日期拒绝');
+
 hs = await svcH.saveCycle({ enabled: false });
 assert.strictEqual(hs.cycle.enabled, false, '周期停用');
 assert.strictEqual(hs.cycle.today, null);
 
-const delId = hs.logs[0].id;
-hs = await svcH.deleteHealthLog(delId);
+const beforeDelete = hs.logs.length;
+assert.strictEqual(beforeDelete, 2, '两条日志（睡眠 + 经期）都在');
+for (const l of hs.logs.slice()) hs = await svcH.deleteHealthLog(l.id);
 assert.strictEqual(hs.logs.length, 0, '日志删除');
 await assert.rejects(svcH.deleteHealthLog('nope'), /日志不存在/, '删不存在日志 404 语义');
 
@@ -276,33 +204,20 @@ assert.throws(
 const SITE = { extend: () => SITE };
 const svcProxy = traceable(svcH, SITE);
 
-let ps = await svcProxy.getRules();
-assert.ok(Array.isArray(ps.rules) && ps.rules.length >= 18, 'proxy 下 getRules 有数据');
-assert.strictEqual(typeof ps.file, 'string', 'proxy 下快照字段完整');
-
-ps = await svcProxy.addRule({ situation: 'proxy 链路写规则', style: '正常回', keywords: 'a,b' });
-const proxyAdded = ps.rules.find((r) => r.situation === 'proxy 链路写规则');
-assert.ok(proxyAdded, 'proxy 下 addRule 生效');
-ps = await svcProxy.toggleRule(proxyAdded.id, false);
-assert.strictEqual(ps.rules.find((r) => r.id === proxyAdded.id).enabled, false, 'proxy 下 toggleRule 生效');
-ps = await svcProxy.deleteRule(proxyAdded.id);
-assert.ok(!ps.rules.some((r) => r.id === proxyAdded.id), 'proxy 下 deleteRule 生效');
-
 let ph = await svcProxy.getHealth();
-assert.ok(Array.isArray(ph.logs), 'proxy 下 getHealth 有数据');
+assert.ok(Array.isArray(ph.logs) && ph.logs.length === 0, 'proxy 下 getHealth 有数据（上一步已删空）');
+assert.strictEqual(typeof ph.file, 'string', 'proxy 下快照字段完整');
 ph = await svcProxy.addHealthLog({ sleepHours: 7, mood: 4 });
-assert.strictEqual(ph.logs.length, 1, 'proxy 下 addHealthLog 生效');
+const proxyLogId = ph.logs[ph.logs.length - 1].id;
+assert.strictEqual(ph.logs[ph.logs.length - 1].sleepHours, 7, 'proxy 下 addHealthLog 生效');
 ph = await svcProxy.saveCycle({ enabled: true, lastStart: '2026-11-01' });
 assert.strictEqual(ph.cycle.enabled, true, 'proxy 下 saveCycle 生效');
-ph = await svcProxy.deleteHealthLog(ph.logs[0].id);
-assert.strictEqual(ph.logs.length, 0, 'proxy 下 deleteHealthLog 生效');
-
-const vp = await svcProxy.getVoiceInfo();
-assert.ok(vp.proxy && vp.tts.length === 4, 'proxy 下 getVoiceInfo 有数据');
+ph = await svcProxy.deleteHealthLog(proxyLogId);
+assert.ok(!ph.logs.some((l) => l.id === proxyLogId), 'proxy 下 deleteHealthLog 生效');
 await assert.rejects(svcProxy.deleteHealthLog('nope'), /日志不存在/, 'proxy 下错误语义照旧');
 
 // 状态必须落在实例本身：原实例与 proxy 读到同一份配置
-assert.strictEqual(svcH.snapshot().file, svcProxy.snapshot().file, 'proxy 与原实例共用同一份状态');
+assert.strictEqual((await svcH.getHealth()).file, (await svcProxy.getHealth()).file, 'proxy 与原实例共用同一份状态');
 
 // ---------- 出行（高德 MCP）：配置落盘 + 真连一次 ----------
 const TRAVEL_FILE = path.join(TMP_DIR, 'test-travel-remote.json');
@@ -473,7 +388,7 @@ assert.strictEqual(plv.tokenTail, LK_TOKEN.slice(-4), 'proxy 下 getLuckin 有�
 // ---------- 清理 ----------
 for (const d of effects) d?.();
 fs.rmSync(TMP_DIR, { recursive: true, force: true });
-console.log('all rules-remote tests passed ✓');
+console.log('all curaCare remote tests passed ✓');
 // 不硬 exit：getVoiceInfo 的探活 socket 可能还在关闭，Windows 上 process.exit()
 // 撞上 uv 的 closing 断言会直接 abort（测试全绿却退出码 3221226505）。
 process.exitCode = 0;
