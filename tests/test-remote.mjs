@@ -17,6 +17,9 @@ assert.deepStrictEqual(svcNamed.inject, [], '数据面不再依赖 agents/llm/co
 
 // 临时 json 一律落在系统临时目录：测试文件本身是被 git 追踪的，不能往仓库里写
 const TMP_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'cura-remote-'));
+// 本地自然日（与 rules-remote 的 localToday 同口径）：测试不能写死某一天，
+// 否则到了第二天「今天就是月经期第 1 天」会变成第 2 天（CI 已经抓到过一次）。
+const TODAY = (() => { const d = new Date(); const p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; })();
 
 const effects = [];
 const ctx = {
@@ -105,7 +108,7 @@ assert.ok(hs.cycle.today && hs.cycle.today.phaseName, 'today 已计算');
 await assert.rejects(svcH.saveCycle({ lastStart: '2026-13-99' }), /lastStart/, '非法日期拒绝');
 
 // ---- 记一笔：经量 flow(0-4) 与症状 symptoms 随日志入库，不再只有周期页能记 ----
-hs = await svcH.addHealthLog({ date: '2026-12-23', flow: 3, symptoms: ['痛经', '疲劳'], notes: '第一天' });
+hs = await svcH.addHealthLog({ date: TODAY, flow: 3, symptoms: ['痛经', '疲劳'], notes: '第一天' });
 assert.strictEqual(hs.logs.length, 2, '带经量症状的日志入库');
 const periodLog = hs.logs[hs.logs.length - 1];
 assert.strictEqual(periodLog.flow, 3, '经量原样落库');
@@ -114,13 +117,13 @@ await assert.rejects(svcH.addHealthLog({ flow: 9 }), /flow/, '经量越界拒绝
 await assert.rejects(svcH.addHealthLog({ symptoms: ['x'.repeat(30)] }), /symptoms|症状|单项|长度/, '症状单项过长拒绝');
 
 // ---- 经期第一天：recordPeriodStart 只给日期也能把末次月经推到当天并进历史 ----
-hs = await svcH.saveCycle({ recordPeriodStart: '2026-12-23' });
-assert.strictEqual(hs.cycle.config.lastStart, '2026-12-23', 'recordPeriodStart 更新末次月经第一天');
-assert.deepStrictEqual(hs.cycle.config.periods, ['2026-12-23'], 'recordPeriodStart 写入历史');
+hs = await svcH.saveCycle({ recordPeriodStart: TODAY });
+assert.strictEqual(hs.cycle.config.lastStart, TODAY, 'recordPeriodStart 更新末次月经第一天');
+assert.deepStrictEqual(hs.cycle.config.periods, [TODAY], 'recordPeriodStart 写入历史');
 assert.ok(hs.cycle.today && hs.cycle.today.phase === 'menstrual' && hs.cycle.today.cycleDay === 1, '当天就是月经期第 1 天');
 // 重复记录同一天不重复进 periods 也不该报错（用户手滑连点两下）
-hs = await svcH.saveCycle({ recordPeriodStart: '2026-12-23' });
-assert.strictEqual(hs.cycle.config.periods.filter((d) => d === '2026-12-23').length, 1, '同一天重复记录只留一条');
+hs = await svcH.saveCycle({ recordPeriodStart: TODAY });
+assert.strictEqual(hs.cycle.config.periods.filter((d) => d === TODAY).length, 1, '同一天重复记录只留一条');
 // 历史只保留最近 24 条
 for (let i = 0; i < 30; i++) hs = await svcH.saveCycle({ recordPeriodStart: '2025-01-' + String((i % 28) + 1).padStart(2, '0') });
 assert.ok(hs.cycle.config.periods.length <= 24, 'periods 最多保留 24 条');
