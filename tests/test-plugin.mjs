@@ -15,7 +15,7 @@ const root = path.resolve(HERE, '..');
 
 // ---------- 1. inject 必须含 tools ----------
 assert.ok(Array.isArray(plugin.inject), 'inject 必须是数组');
-assert.ok(plugin.inject.includes('agents'), 'inject 要保留 agents');
+assert.deepStrictEqual(plugin.inject, ['tools'], 'inject 只有 tools：QQ 会话认领（agents）随伴生层一起移除');
 assert.ok(plugin.inject.includes('tools'), 'inject 必须含 tools：ctx.tools.register 需要它');
 
 // ---------- 2. resolveDshHome 三级优先级 ----------

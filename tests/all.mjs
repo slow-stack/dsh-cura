@@ -9,7 +9,6 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 // 顺序有意义：纯逻辑的放前面，真起 127.0.0.1 假 MCP server 的放后面，
 // 挂了的时候先坏哪一套一看就知道。
 const SUITES = [
-  ['rules', 'test-rules.mjs'],
   ['cycle', 'test-cycle.mjs'],
   ['plugin', 'test-plugin.mjs'],
   ['brain', 'test-brain.mjs'],

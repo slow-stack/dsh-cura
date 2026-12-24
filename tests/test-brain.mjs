@@ -152,13 +152,14 @@ assert.ok(/CURA_BRAIN_URL/.test(bare) && /CURA_BRAIN_TOKEN/.test(bare), '插件�
   const m = /export const inject = \[([^\]]*)\]/.exec(index);
   assert.ok(m, '找不到顶层 inject 声明');
   const names = m[1].split(',').map((s) => s.trim().replace(/['"]/g, '')).filter(Boolean);
-  assert.deepStrictEqual(names, ['agents', 'tools'], '顶层 inject 应仍是 agents+tools，webServer 走可选 inject');
+  assert.deepStrictEqual(names, ['tools'], '顶层 inject 只有 tools（agents 随 QQ 伴生层移除），webServer 走可选 inject');
 }
 
-// 环境变量必须同时传给两个入口：托管进程与一次性的 dsh-chat
+// 环境变量只传给一个入口：按需启动的 dsh-chat 工具（托管常驻进程随 QQ 通话一起移除）
 {
   const spawns = [...bare.matchAll(/env:\s*\{\s*\.\.\.process\.env,\s*\.\.\.brainEnv\(\)/g)];
-  assert.strictEqual(spawns.length, 2, `引擎的两个启动点都要传 brainEnv，实际 ${spawns.length} 处`);
+  assert.strictEqual(spawns.length, 1, `只剩 dsh-chat 一个入口要传 brainEnv，实际 ${spawns.length} 处`);
+  assert.ok(!/spawn\(cfg\.enginePython/.test(bare), '不再常驻托管引擎进程');
 }
 
 // ---------- 4. 引擎侧：优先吃插件注入的地址与 token ----------
@@ -300,12 +301,12 @@ async function call(base, { method = 'POST', headers = {}, body } = {}) {
 }
 
 
-// ---------- 6. 引擎不能当哑巴：拿不到大脑地址就别启动 ----------
+// ---------- 6. 不再常驻托管引擎：只有 voice_chat 工具按需启动 dsh-chat ----------
 {
-  assert.ok(/if \(brainBaseUrl\(\)\) \{ spawnEngine\(\); return; \}/.test(bare),
-    '引擎启动前必须确认 brainBaseUrl() 已就绪，否则它会连不上大脑代理');
-  assert.ok(/waited >= 20000/.test(bare), '等不到 webServer 要有上限，不能无限重试');
-  assert.ok(/engineTimer\.unref\?\.\(\)/.test(bare), '等待定时器要 unref，否则插件退出被它拖住');
+  assert.ok(!/spawnEngine/.test(bare), '托管引擎的 spawnEngine 已随 QQ 通话一起移除');
+  assert.ok(!/engineTimer/.test(bare), '不再有等待引擎启动的轮询定时器');
+  assert.ok(/dsh-chat/.test(bare), 'voice_chat 工具仍需按需调 engine.py dsh-chat');
+  assert.ok(/brainEnv\(\)/.test(bare), '按需启动时仍用 brainEnv() 注入当前代理地址与 token');
 }
 
 console.log('all brain proxy tests passed ✓');
