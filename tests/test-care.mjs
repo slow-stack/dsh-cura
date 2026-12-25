@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as CARE from '../lib/care.js';
+import * as H from '../lib/health.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(HERE, '..');
@@ -194,6 +195,46 @@ for (const field of ['flow:', 'symptoms:', 'periodStarted:']) {
   assert.ok(bare.includes(field), `health_log 工具应声明 ${field}`);
 }
 assert.ok(/recordPeriodStart/.test(bare), 'health_log 的 periodStarted 走 saveCycle({recordPeriodStart})');
+
+// ---------- 10. 每日关怀：先问再做（consent）+ 关注挡位（level）----------
+// health.js 是纯函数层：默认「还没问过 + 轻触」，未同意时绝不渲染任何健康/周期数据，
+// 只有 on 才给数据和对应挡位的【每日关怀】指示。
+assert.deepStrictEqual(H.defaultCare(), { consent: 'unset', level: 'light' }, '每日关怀默认：未询问 + 轻触');
+assert.deepStrictEqual(H.defaultHealth().care, { consent: 'unset', level: 'light' }, 'defaultHealth 带 care 默认值');
+assert.deepStrictEqual(H.normalizeCare(undefined), { consent: 'unset', level: 'light' }, '缺省归一');
+assert.deepStrictEqual(H.normalizeCare({ consent: 'what', level: 'max' }), { consent: 'unset', level: 'light' }, '非法值回落到安全默认');
+assert.deepStrictEqual(H.normalizeCare({ consent: 'on', level: 'attentive' }), { consent: 'on', level: 'attentive' }, '合法值保留');
+assert.deepStrictEqual(H.CARE_CONSENTS, ['unset', 'on', 'off']);
+assert.deepStrictEqual(H.CARE_LEVELS, ['light', 'daily', 'attentive']);
+
+const unsetText = H.renderCareDirective({ consent: 'unset' });
+assert.ok(unsetText.includes('还没问过') && unsetText.includes('care_prefs'), 'unset：只给「合适时问一次 + 用 care_prefs 存回答」的指示');
+assert.ok(unsetText.includes('不要读取') && unsetText.includes('不要调用 health_log'), 'unset：表态前不读数据也不记');
+assert.ok(!unsetText.includes('周期第') && !unsetText.includes('健康关注'), 'unset：不带任何健康/周期数据');
+assert.strictEqual(H.renderCareDirective({ consent: 'off', level: 'attentive' }), '', 'off：什么都不注入（最高挡位也不越权）');
+assert.strictEqual(H.renderCareDirective({ consent: 'off' }), '', 'off：空串');
+
+const lightText = H.renderCareDirective({ consent: 'on', level: 'light' });
+assert.ok(lightText.includes('轻触') && lightText.includes('不要主动发问'), 'light：仅被动接话，不主动问');
+assert.ok(!lightText.includes('每天大致') && !lightText.includes('早晚各'), 'light：不含更高挡位的频率');
+
+const dailyEmpty = H.renderCareDirective({ consent: 'on', level: 'daily' }, { todayLogged: false });
+const dailyDone = H.renderCareDirective({ consent: 'on', level: 'daily' }, { todayLogged: true });
+assert.ok(dailyEmpty.includes('日常') && dailyEmpty.includes('每天大致') && dailyEmpty.includes('今天还没有记录'), 'daily：每天一次，未记录时轻提一句');
+assert.ok(dailyDone.includes('今天已经有记录') && !dailyDone.includes('今天还没有记录'), 'daily：今天记过了就不再催打卡');
+
+const attText = H.renderCareDirective({ consent: 'on', level: 'attentive' }, { todayLogged: true });
+assert.ok(attText.includes('上心') && attText.includes('早晚各') && attText.includes('追问'), 'attentive：早晚各一次 + 追问昨天不适');
+assert.ok(attText.includes('熬夜'), 'attentive：顺带提醒吃饭休息别熬夜');
+
+// 接线：renderHealth 必须先看 care.consent，unset/off 走 renderCareDirective 直接返回；
+// 只有 on 才继续读 logs / cycle。care_prefs 工具要注册并转发到 saveCare。
+assert.ok(/name:\s*'care_prefs'/.test(bare), 'care_prefs 工具已注册');
+assert.ok(/svc\.saveCare\(/.test(bare), 'care_prefs 走 curaCare.saveCare');
+assert.ok(/const care = H\.normalizeCare\(data\?\.care\)/.test(bare), 'renderHealth 先取归一后的 care');
+assert.ok(/if \(care\.consent !== 'on'\) return H\.renderCareDirective\(care\)/.test(bare), '未同意（unset/off）时不注入任何健康/周期数据');
+assert.ok(/H\.renderCareDirective\(care, \{ todayLogged \}\)/.test(bare), '同意后按挡位附【每日关怀】指示（带 todayLogged）');
+assert.ok(/DSH 工具已注册: say_aloud \/ voice_chat \/ health_log \/ health_profile \/ care_prefs/.test(bare), '启动日志列出 care_prefs');
 
 console.log('all care layer tests passed ✓');
 process.exitCode = 0;

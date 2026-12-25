@@ -35,7 +35,7 @@ const ctx = {
   assert.strictEqual(effects.length, before, '构造不登记任何定时器 effect（学习引擎已移除）');
   const methods = Object.getOwnPropertyNames(Service.prototype).filter((k) => k !== 'constructor');
   assert.deepStrictEqual(methods, [
-    'getHealth', 'saveHealthProfile', 'saveHealthConfig', 'saveCycle', 'addHealthLog', 'deleteHealthLog',
+    'getHealth', 'saveHealthProfile', 'saveHealthConfig', 'saveCare', 'saveCycle', 'addHealthLog', 'deleteHealthLog',
     'getTravel', 'saveTravel', 'testTravel', 'locateTravel', 'aroundTravel', 'savePlace', 'deletePlace',
     'getLuckin', 'saveLuckin', 'testLuckin',
   ], '服务方法面只剩健康 / 出行 / 瑞幸三块');
@@ -77,6 +77,7 @@ let hs = await svcH.getHealth();
 assert.strictEqual(hs.logs.length, 0, '初始日志空');
 assert.strictEqual(hs.cycle.enabled, false, '周期默认关');
 assert.strictEqual(hs.cycle.today, null, '未启用周期 → today null');
+assert.deepStrictEqual(hs.care, { consent: 'unset', level: 'light' }, '每日关怀默认：还没问过、挡位轻触');
 
 hs = await svcH.addHealthLog({ sleepHours: 6.5, sleepQuality: 3, mood: 4, exercise: '跑步30分钟', notes: '有点累' });
 assert.strictEqual(hs.logs.length, 1, '日志入库');
@@ -91,6 +92,32 @@ hs = await svcH.saveHealthConfig({ habits: { sleepTarget: 8, exerciseWeekly: 4, 
 assert.strictEqual(hs.habits.sleepTarget, 8, '目标写入');
 assert.strictEqual(hs.habits.focusNote, '少喝咖啡', '关注备注写入');
 await assert.rejects(svcH.saveHealthConfig({ habits: { sleepTarget: 99 } }), /sleepTarget/, '目标越界拒绝');
+
+// ---- 每日关怀：同意开关 + 关注挡位 ----
+// 默认 unset（没问过）→ 面板/agent 才能决定问不问；挡位只认 light/daily/attentive。
+hs = await svcH.saveCare({ consent: 'on' });
+assert.strictEqual(hs.care.consent, 'on', '同意后 consent=on');
+assert.strictEqual(hs.care.level, 'light', '同意时挡位默认 light');
+assert.strictEqual(hs.care.consent, 'on', '挡位调整不丢开关');
+hs = await svcH.saveCare({ level: 'daily' });
+assert.strictEqual(hs.care.level, 'daily', '挡位可调到日常');
+assert.strictEqual(hs.care.consent, 'on', '改挡位不关开关');
+hs = await svcH.saveCare({ level: 'attentive' });
+assert.strictEqual(hs.care.level, 'attentive', '挡位可调到上心');
+await assert.rejects(svcH.saveCare({ consent: 'maybe' }), /consent/, '非法 consent 拒绝');
+await assert.rejects(svcH.saveCare({ level: 'extreme' }), /level/, '非法 level 拒绝');
+hs = await svcH.getHealth();
+assert.deepStrictEqual(hs.care, { consent: 'on', level: 'attentive' }, '被拒绝的写入不改变已保存的开关与挡位');
+{
+  const raw = JSON.parse(fs.readFileSync(HEALTH_FILE, 'utf8'));
+  assert.deepStrictEqual(raw.care, { consent: 'on', level: 'attentive' }, 'care 落盘到 health.json');
+  const again = new Service(ctxH, { healthFile: HEALTH_FILE });
+  assert.deepStrictEqual((await again.getHealth()).care, { consent: 'on', level: 'attentive' }, '重新加载后 care 持久化');
+}
+hs = await svcH.saveCare({ consent: 'off' });
+assert.deepStrictEqual(hs.care, { consent: 'off', level: 'attentive' }, '可随时关闭（挡位保留）');
+hs = await svcH.saveCare({ consent: 'on' });
+assert.strictEqual(hs.care.consent, 'on', '可再次开启');
 
 hs = await svcH.saveHealthProfile({ heightCm: 168, birthYear: 1998, sex: 'female' });
 assert.strictEqual(hs.profile.heightCm, 168, '基础资料写入');
