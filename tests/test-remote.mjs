@@ -56,6 +56,13 @@ const ctx = {
 {
   const clientSrc = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'lib', 'client.js'), 'utf8');
   assert.ok(clientSrc.includes('var REMOTE_NS = "' + svcNamed.NAMESPACE + '";'), 'client REMOTE_NS 必须等于宿主 NAMESPACE');
+// 健康日志页与周期关怀解耦：健康页不再有经量/症状输入与「月经今天来了」按钮，经期只留在周期页
+assert.ok(!clientSrc.includes('savePeriodToday'), '健康日志页不再有一键经期按钮的处理器（已挪回周期页）');
+assert.ok(!clientSrc.includes('toggleFormSymptom'), '健康日志页不再有经期症状多选');
+assert.ok(!/var blankForm = \{[^}]*flow:/.test(clientSrc), '健康日志表单不预设经量字段');
+assert.ok(clientSrc.includes('var isCycleLog = function'), '健康日志历史按周期记录过滤');
+assert.ok(clientSrc.includes('cycleLogsHint'), '健康日志页提示周期打卡去哪里看');
+assert.ok(!clientSrc.includes('todayEntry.flow != null'), '今日摘要不再显示经量（属周期页）');
   const block = clientSrc.slice(clientSrc.indexOf('var CURA_DESCRIPTORS = ['), clientSrc.indexOf('];', clientSrc.indexOf('var CURA_DESCRIPTORS = [')));
   const described = [...block.matchAll(/curaMethod\("([A-Za-z0-9]+)"/g)].map((m) => m[1]);
   const actual = Object.getOwnPropertyNames(Service.prototype).filter((k) => k !== 'constructor');

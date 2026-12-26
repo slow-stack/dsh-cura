@@ -227,13 +227,27 @@ const attText = H.renderCareDirective({ consent: 'on', level: 'attentive' }, { t
 assert.ok(attText.includes('上心') && attText.includes('早晚各') && attText.includes('追问'), 'attentive：早晚各一次 + 追问昨天不适');
 assert.ok(attText.includes('熬夜'), 'attentive：顺带提醒吃饭休息别熬夜');
 
+// ---- 健康日志与周期关怀分离：没开周期时不提经期/周期；开了才提 ----
+const unsetNeutral = H.renderCareDirective({ consent: 'unset' });
+assert.ok(!/经期|周期|痛经|经量/.test(unsetNeutral), '未询问时的问法不预设经期/性别');
+const dailyNoCycle = H.renderCareDirective({ consent: 'on', level: 'daily' }, { todayLogged: false });
+assert.ok(!/经期|周期|痛经|经量/.test(dailyNoCycle), '未开周期关怀：日常档不出现经期/周期字样');
+assert.ok(dailyNoCycle.includes('心情') && dailyNoCycle.includes('不舒服'), '未开周期关怀：仍关心心情与身体不适');
+const dailyCycle = H.renderCareDirective({ consent: 'on', level: 'daily' }, { todayLogged: false, cycleEnabled: true });
+assert.ok(dailyCycle.includes('经期'), '开了周期关怀：日常档才提经期');
+const attNoCycle = H.renderCareDirective({ consent: 'on', level: 'attentive' }, { todayLogged: false });
+assert.ok(!/经期|周期|痛经|经量/.test(attNoCycle), '未开周期关怀：上心档不出现经期/周期字样');
+assert.ok(attNoCycle.includes('失眠') && attNoCycle.includes('熬夜'), '未开周期关怀：仍有一日不适追问与熬夜提醒');
+const attCycle = H.renderCareDirective({ consent: 'on', level: 'attentive' }, { todayLogged: false, cycleEnabled: true });
+assert.ok(attCycle.includes('经期') && attCycle.includes('周期'), '开了周期关怀：上心档才提经期/周期');
+
 // 接线：renderHealth 必须先看 care.consent，unset/off 走 renderCareDirective 直接返回；
 // 只有 on 才继续读 logs / cycle。care_prefs 工具要注册并转发到 saveCare。
 assert.ok(/name:\s*'care_prefs'/.test(bare), 'care_prefs 工具已注册');
 assert.ok(/svc\.saveCare\(/.test(bare), 'care_prefs 走 curaCare.saveCare');
 assert.ok(/const care = H\.normalizeCare\(data\?\.care\)/.test(bare), 'renderHealth 先取归一后的 care');
 assert.ok(/if \(care\.consent !== 'on'\) return H\.renderCareDirective\(care\)/.test(bare), '未同意（unset/off）时不注入任何健康/周期数据');
-assert.ok(/H\.renderCareDirective\(care, \{ todayLogged \}\)/.test(bare), '同意后按挡位附【每日关怀】指示（带 todayLogged）');
+assert.ok(/H\.renderCareDirective\(care, \{ todayLogged, cycleEnabled: data\.cycle\?\.enabled === true \}\)/.test(bare), '同意后按挡位附【每日关怀】指示（带 todayLogged 与周期开关）');
 assert.ok(/DSH 工具已注册: say_aloud \/ voice_chat \/ health_log \/ health_profile \/ care_prefs/.test(bare), '启动日志列出 care_prefs');
 
 console.log('all care layer tests passed ✓');
